@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .engine import BUDGET_EVENT, Engine
-from .report import render
+from .report import render, render_tree
 from .store import RunRow, StepRow, Store
 
 
@@ -106,6 +106,11 @@ def _seconds(span: str) -> float:
     if value <= 0:
         raise argparse.ArgumentTypeError("the timeout must be positive")
     return value
+
+
+def _usd(x: float) -> str:
+    """Cheap steps (a fraction of a cent) keep their digits instead of showing 0.00."""
+    return f"{x:.4f}$" if 0 < x < 0.01 else f"{x:.2f}$"
 
 
 def _fmt_t(ts: float | None) -> str:
@@ -205,8 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "runs":
         for run in store.list_runs(a.status, a.n):
             waiting = run.wait_event or (_fmt_t(run.wake_at) if run.wake_at else "")
-            cost = store.run_cost(run.id)
-            print(f"{run.id}  {run.workflow:<20} {run.status:<10} {cost:>7.2f}$"
+            cost = store.tree_cost(run.id)
+            print(f"{run.id}  {run.workflow:<20} {run.status:<10} {_usd(cost):>8}"
                   f"  {_fmt_t(run.updated_at)}  {waiting}")
         return 0
     if a.cmd == "show":
@@ -215,7 +220,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"no run {a.run_id}")
         budget = f" / {run.budget_usd:.2f}" if run.budget_usd is not None else ""
         cost = store.run_cost(run.id)
-        print(f"{run.id}  {run.workflow}  {run.status}  cost {cost:.2f}{budget} USD")
+        in_children = store.tree_cost(run.id) - cost
+        extra = f" (+{_usd(in_children)} in child runs)" if in_children > 0 else ""
+        print(f"{run.id}  {run.workflow}  {run.status}  cost {cost:.2f}{budget} USD{extra}")
         if run.error:
             # A waiting run's reason is a question for someone: show it whole. A failure's is a
             # traceback: its first line says enough.
@@ -228,11 +235,12 @@ def main(argv: list[str] | None = None) -> int:
         if run.parent_id:
             print(f"  parent: {run.parent_id}")
         for child in store.children(run.id):
-            print(f"  child: {child.id}  {child.workflow}  {child.status}")
+            print(f"  child: {child.id}  {child.workflow}  {child.status}"
+                  f"  {_usd(store.tree_cost(child.id))}")
         for step in store.list_steps(run.id):
             dur = _duration(step)
-            print(f"  {step.seq:>3} {step.name:<28} {step.status:<8} x{step.attempts}"
-                  f" {step.cost_usd:>6.2f}$ {dur:>7}  {step.error or ''}")
+            print(f"  {step.seq:>3} {step.name:<28} {step.status:<9} x{step.attempts}"
+                  f" {_usd(step.cost_usd):>7} {dur:>7}  {step.error or ''}")
             if a.output and step.output is not None:
                 print("      " + json.dumps(step.output, ensure_ascii=False)[:300])
         return 0
@@ -285,15 +293,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "report":
         try:
-            page = render(store, a.run_id)
+            if a.out == "-":
+                print(render(store, a.run_id))
+                return 0
+            pages = render_tree(store, a.run_id)
         except KeyError:
             raise SystemExit(f"no run {a.run_id}") from None
-        if a.out == "-":
-            print(page)
-            return 0
         out = Path(a.out or f"{a.run_id}.html")
-        out.write_text(page, encoding="utf-8")
+        out.write_text(pages.pop(a.run_id), encoding="utf-8")
         print(f"wrote {out}")
+        for run_id, page in pages.items():   # child runs, next to it, linked from it
+            (out.parent / f"{run_id}.html").write_text(page, encoding="utf-8")
+        if pages:
+            print(f"  and {len(pages)} child run page(s) in {out.parent}")
         return 0
     if a.cmd == "retry":
         print("reopened" if store.reopen_failed(a.run_id) else "it was not failed")

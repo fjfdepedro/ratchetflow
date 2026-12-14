@@ -78,8 +78,9 @@ needs no server and loads nothing from the network, so you can open it from disk
 to an issue. It shows:
 
 - **Flow**: the steps that ran, in order, each with its kind (agent session, a question for a
-  person, sleep, event), status, attempts, time and cost. Branches of `ctx.parallel` sit side by
-  side.
+  person, sleep, event, child run), status, attempts, time and cost. Branches of `ctx.parallel`
+  sit side by side. A child run shows its status and what it and its own children spent, and
+  links to its page: `report` writes one per child next to the parent's (`<run_id>.html`).
 - **Timeline**: when each step worked and when it waited. Quiet stretches longer than 30 s (a
   person answering the next morning) are folded, so short steps stay visible.
 - **Cost**: per step, against the run's budget. **Steps**: a table with tokens for agent steps.
@@ -180,12 +181,14 @@ def night(ctx, plan):
   its own steps, retries, waits, inbox questions and `ratchet show`/`report`. A replay finds
   the same child instead of starting another.
 - The parent waits without holding a worker. `tick` runs the child, then resumes the parent,
-  in the same tick when it can.
+  in the same tick: a parent that invokes children one after another gets through all of them
+  in one tick.
 - A child that fails or is cancelled makes `invoke` raise `StepFailed`, which the parent may
   catch. Cancelling the parent, or the parent passing its deadline, cancels its unfinished
   children, and each runs its own cleanup.
 - `budget_usd` caps the child. By default it gets what is left of the parent's budget when it
-  starts. Its spending is its own and does not count towards the parent's budget.
+  starts. Its spending is its own and does not count towards the parent's budget; `runs`,
+  `show` and `report` add it to the parent's figures so you see what the whole tree cost.
 - A parent waits for one child at a time: `ctx.invoke` does not go inside `ctx.parallel`.
 
 ### Cancelling, timeouts and cleaning up

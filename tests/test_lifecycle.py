@@ -302,3 +302,23 @@ def test_a_database_from_0_2_gains_the_new_run_columns(tmp_path):
     assert store.request_cancel("r", "bye", 1)
     assert store.runnable_ids(1) == ["r"]
     Store(path)
+
+
+def test_cancelled_steps_end_when_the_run_stopped_not_later(make_engine, clock):
+    e = make_engine()
+
+    def slow_cleanup(_end):
+        clock.advance(60)              # a cleanup that takes a minute
+
+    @e.workflow("w", cleanup=slow_cleanup)
+    def w(ctx):
+        ctx.wait_for_event("ok", "ok")
+
+    e.start("w", run_id="r")
+    clock.advance(10)
+    e.cancel("r", "stop")
+    stopped = clock()
+    e.tick()
+    ok, cleanup = e.store.list_steps("r")
+    assert (ok.status, ok.finished_at) == ("cancelled", stopped)
+    assert cleanup.started_at >= ok.finished_at   # the report draws them one after the other

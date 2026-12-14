@@ -134,3 +134,37 @@ def test_a_cancelled_run_says_so_and_lists_its_cleanup(make_engine):
     assert "<b>Cancelled.</b> wrong topic" in page
     assert "ratchet.cleanup" in page
     assert "ratchet retry" not in page
+
+
+def test_a_parent_shows_its_children_and_links_their_pages(make_engine, clock, tmp_path, capsys):
+    e = make_engine()
+
+    @e.workflow("leaf")
+    def leaf(ctx, topic):
+        def think():
+            clock.advance(120)          # the child works for two minutes
+            ctx.record_cost(0.003)
+        return ctx.step("think", think)
+
+    @e.workflow("root")
+    def root(ctx):
+        ctx.step("plan", lambda: ctx.record_cost(0.5))
+        return [ctx.invoke("a", "leaf", "x"), ctx.invoke("b", "leaf", "y")]
+
+    e.start("root", run_id="r", budget_usd=1)
+    e.tick()
+    page = render(e.store, "r", now=clock(), links=True)
+    assert 'class="node child st-done"' in page and ">child run<" in page
+    assert '<a href="r.a.html">a</a>' in page
+    assert "completed · 2m · $0.0030" in page       # status, time and what the child spent
+    assert "$0.51 / $1.00" in page                   # own steps and children
+    assert "Child runs spent $0.0060 more" in page
+    assert ">2m</text>" not in page                  # a working child is not folded as quiet
+    child = render(e.store, "r.a", links=True)
+    assert 'child run of <a href="r.html">r</a>' in child
+
+    db = str(e.store.path)
+    assert main(["--db", db, "report", "r", "-o", str(tmp_path / "r.html")]) == 0
+    assert "2 child run page(s)" in capsys.readouterr().out
+    assert (tmp_path / "r.a.html").exists() and (tmp_path / "r.b.html").exists()
+    assert "<a href" not in render(e.store, "r")     # a lone page links nowhere

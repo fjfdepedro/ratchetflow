@@ -207,3 +207,44 @@ def test_show_lists_the_parent_and_its_children(make_engine, capsys):
     assert "child: a.research  research  completed" in capsys.readouterr().out
     main(["--db", str(e.store.path), "show", "a.research"])
     assert "parent: a" in capsys.readouterr().out
+
+
+def test_children_one_after_another_all_run_in_one_tick(make_engine):
+    e = make_engine()
+    register(e, [])
+
+    @e.workflow("book")
+    def book(ctx, topics):
+        return [ctx.invoke(f"ch{i}", "research", t) for i, t in enumerate(topics, 1)]
+
+    e.start("book", ["tides", "reefs", "kelp"], run_id="b")
+    assert e.tick() == ["b.ch1", "b", "b.ch2", "b.ch3"]
+    assert e.store.get_run("b").output == ["notes on tides", "notes on reefs", "notes on kelp"]
+
+
+def test_show_and_runs_count_what_the_children_spent(make_engine, capsys):
+    from ratchetflow.cli import main
+
+    e = make_engine()
+
+    @e.workflow("leaf")
+    def leaf(ctx):
+        return ctx.step("think", lambda: ctx.record_cost(0.0042))
+
+    @e.workflow("root")
+    def root(ctx):
+        ctx.step("plan", lambda: ctx.record_cost(0.004))
+        return ctx.invoke("leaf", "leaf")
+
+    e.start("root", run_id="r")
+    e.tick()
+    capsys.readouterr()
+    main(["--db", str(e.store.path), "show", "r"])
+    out = capsys.readouterr().out
+    assert "cost 0.00 USD (+0.0042$ in child runs)" in out
+    assert "child: r.leaf  leaf  completed  0.0042$" in out
+    main(["--db", str(e.store.path), "show", "r.leaf"])
+    assert "0.0042$" in capsys.readouterr().out      # a fraction of a cent is not 0.00
+    main(["--db", str(e.store.path), "runs"])
+    [row] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("r  ")]
+    assert "0.0082$" in row                         # its own 0.004 and its child's 0.0042
