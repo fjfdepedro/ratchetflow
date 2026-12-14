@@ -624,6 +624,8 @@ class Engine:
             if not self.store.set_ending(run.id, self.owner, ending):
                 self.log(f"[{run.id}] lost the lease: another process took the run over")
                 return
+        if status == "cancelled":   # before the cleanup, so their time ends when the run stopped
+            self.store.cancel_open_steps(run.id, self.owner, self.now())
         wf = self.workflows.get(run.workflow)
         note = ""
         if wf is not None and wf.cleanup is not None:
@@ -648,8 +650,6 @@ class Engine:
                 return
             except StepFailed as e:
                 note = f"\ncleanup failed: {e}"
-        if status == "cancelled":
-            self.store.cancel_open_steps(run.id, self.owner)
         if self.store.finish_run(run.id, self.owner, status, self.now(), error=reason + note):
             self._tell_parent(run, status)
         first = reason.splitlines()[0] if reason else status
@@ -664,12 +664,25 @@ class Engine:
         """Resumes everything that is due: expired waits, arrived events and dead workers.
 
         Runs that become due during the tick (a child run just started, a parent whose child
-        just ended) are picked up in the same tick. Each run executes at most once per tick.
+        just ended) are picked up in the same tick. Each run executes once per tick, plus once
+        more for each of its child runs that ends in it: a parent that invokes its children one
+        after another gets through all of them in one tick.
         """
         done: list[str] = []
         seen: set[str] = set()
+        ended: set[str] = set()     # child runs that ended in this tick
         while True:
-            due = [r for r in self.store.runnable_ids(self.now()) if r not in seen]
+            due = []
+            for run_id in self.store.runnable_ids(self.now()):
+                if run_id not in seen:
+                    due.append(run_id)
+                    continue
+                run = self.store.get_run(run_id)
+                event = (run.wait_event or "") if run else ""
+                child = event[len(CHILD_EVENT):] if event.startswith(CHILD_EVENT) else None
+                if child in ended:
+                    ended.discard(child)
+                    due.append(run_id)
             if not due:
                 return done
             for run_id in due:
@@ -677,7 +690,11 @@ class Engine:
                 run = self.store.get_run(run_id)
                 if run and run.workflow in self.workflows:
                     self.run(run_id)
-                    done.append(run_id)
+                    if run_id not in done:
+                        done.append(run_id)
+                    after = self.store.get_run(run_id)
+                    if after and after.parent_id and after.status in FINAL:
+                        ended.add(run_id)
 
     def signal(self, run_id: str, event: str, payload: Any = None) -> None:
         if self.store.get_run(run_id) is None:

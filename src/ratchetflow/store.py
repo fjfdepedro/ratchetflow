@@ -279,11 +279,12 @@ class Store:
         return self.x("UPDATE runs SET ending_json = ? WHERE id = ? AND owner = ?",
                       (json.dumps(ending), run_id, owner)) == 1
 
-    def cancel_open_steps(self, run_id: str, owner: str) -> None:
-        """The workflow's steps left running or waiting in a run that was cancelled."""
-        self.x(f"UPDATE steps SET status = 'cancelled' WHERE run_id = :run_id AND seq > 0"
+    def cancel_open_steps(self, run_id: str, owner: str, now: float) -> None:
+        """The workflow's steps left running or waiting in a run that was cancelled end now."""
+        self.x(f"UPDATE steps SET status = 'cancelled', finished_at = :now"
+               f" WHERE run_id = :run_id AND seq > 0"
                f" AND status IN ('running', 'waiting') AND {_OWNS}",
-               {"run_id": run_id, "owner": owner})
+               {"run_id": run_id, "owner": owner, "now": now})
 
     def next_cleanup_seq(self, run_id: str) -> int:
         """Cleanup steps take negative numbers (-1, -2...), out of the workflow's way: a run
@@ -390,6 +391,10 @@ class Store:
     def run_cost(self, run_id: str) -> float:
         return self.q("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM steps WHERE run_id = ?",
                       (run_id,))[0]["c"]
+
+    def tree_cost(self, run_id: str) -> float:
+        """What the run and all its child runs (`ctx.invoke`), at any depth, have spent."""
+        return self.run_cost(run_id) + sum(self.tree_cost(c.id) for c in self.children(run_id))
 
     # --- events -----------------------------------------------------------
 

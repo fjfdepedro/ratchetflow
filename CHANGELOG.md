@@ -22,10 +22,14 @@ All notable changes to this project are documented here. The format follows
   child that fails or is cancelled raises `StepFailed`. Cancelling the parent cancels its
   children. `ratchet show` lists a run's parent and children.
 - `tick` picks up runs that become due during the tick, such as a parent whose child just
-  ended. Each run still executes at most once per tick.
+  ended. A run executes once per tick, plus once more for each child that ends in it, so
+  children invoked one after another all run in the same tick.
 - `ratchet report <run>`: the run as one self-contained HTML page, with the flow of steps
   (parallel branches side by side), a timeline of work and waits that folds long quiet
   stretches, cost per step against the budget, and what the run is waiting for.
+  Child runs get their own card (status, cost of the child and its children) and their own
+  page, linked both ways. `runs` and `show` count what the children spent, and a step that
+  cost a fraction of a cent shows its digits instead of `0.00`.
 - `docs/design.md`: the guarantees. What a crash at each point of a step costs, leases and
   fencing, waits and events, the soft budget, the determinism checks, and why SQLite.
 - `examples/article.py`: a real flow. Agents with validators, two human gates with details and
