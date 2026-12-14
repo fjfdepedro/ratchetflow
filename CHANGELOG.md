@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Added
 
 - `ratchet cancel <run>` and `engine.cancel(run_id, reason)`: a run that waits ends at the next
@@ -112,6 +114,7 @@ First release. Install `ratchetflow`, import `ratchetflow`; the CLI is `ratchet`
 - `ratchet` CLI: `start`, `tick`, `runs`, `show`, `signal`, `retry`.
 - CI on GitHub Actions for Python 3.11–3.13.
 
-[Unreleased]: https://github.com/fjfdepedro/ratchetflow/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/fjfdepedro/ratchetflow/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/fjfdepedro/ratchetflow/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/fjfdepedro/ratchetflow/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/fjfdepedro/ratchetflow/releases/tag/v0.1.0
